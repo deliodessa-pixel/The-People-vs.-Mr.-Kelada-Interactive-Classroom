@@ -2,6 +2,8 @@ import os, json, sqlite3, secrets, io, csv, hmac
 from datetime import datetime, timezone
 from functools import wraps
 from flask import Flask, request, jsonify, render_template, session, redirect, url_for, send_file
+from google.oauth2 import id_token
+from google.auth.transport import requests as google_requests
 from werkzeug.middleware.proxy_fix import ProxyFix
 import qrcode
 
@@ -72,19 +74,32 @@ def home():return redirect(url_for('teacher'))
 @app.get('/student')
 def student_entry():return render_template('student.html',roles=ROLES,quiz=[{'q':x['q'],'answers':x['answers']} for x in QUIZ])
 @app.get('/teacher')
-def teacher():return render_template('teacher.html',configured=bool(os.environ.get('TEACHER_PIN')))
-@app.post('/api/teacher/login')
-def login():
- pin=os.environ.get('TEACHER_PIN')
- supplied=str((request.get_json(silent=True) or {}).get('pin',''))
- if not pin:return jsonify(error='Set TEACHER_PIN in Render environment settings first.'),503
- if not hmac.compare_digest(pin,supplied):return jsonify(error='Incorrect teacher PIN'),401
+def teacher():return render_template('teacher.html',configured=bool(os.environ.get('GOOGLE_CLIENT_ID') and os.environ.get('TEACHER_EMAIL')),google_client_id=os.environ.get('GOOGLE_CLIENT_ID',''))
+@app.post('/api/teacher/google-login')
+def google_login():
+ client_id=os.environ.get('GOOGLE_CLIENT_ID','').strip()
+ allowed={email.strip().casefold() for email in os.environ.get('TEACHER_EMAIL','').split(',') if email.strip()}
+ if not client_id or not allowed:
+  return jsonify(error='Google teacher sign-in is not configured in Render.'),503
+ credential=str((request.get_json(silent=True) or {}).get('credential',''))
+ if not credential or len(credential)>8192:
+  return jsonify(error='Missing or invalid Google sign-in credential.'),400
+ try:
+  payload=id_token.verify_oauth2_token(credential,google_requests.Request(),client_id)
+  email=str(payload.get('email','')).strip().casefold()
+  if payload.get('iss') not in ('accounts.google.com','https://accounts.google.com') or payload.get('email_verified') is not True or email not in allowed:
+   return jsonify(error='This Google account is not authorized as a teacher.'),403
+ except ValueError:
+  return jsonify(error='Google authentication failed. Please sign in again.'),401
+ session.clear()
  session['teacher']=True
+ session['teacher_email']=email
+ session.permanent=False
  return jsonify(ok=True)
 @app.post('/api/teacher/logout')
 def logout():session.clear();return jsonify(ok=True)
 @app.get('/api/teacher/status')
-def status():return jsonify(teacher=bool(session.get('teacher')))
+def status():return jsonify(teacher=bool(session.get('teacher')),google_ready=bool(os.environ.get('GOOGLE_CLIENT_ID') and os.environ.get('TEACHER_EMAIL')))
 @app.get('/api/teacher/data')
 @auth
 def data():return jsonify(students=[parse(r) for r in all_rows()],quiz_total=len(QUIZ),roles=ROLES)
