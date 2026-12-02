@@ -68,7 +68,9 @@ def auth(f):
  return inner
 
 @app.get('/')
-def home():return render_template('student.html',roles=ROLES,quiz=[{'q':x['q'],'answers':x['answers']} for x in QUIZ])
+def home():return redirect(url_for('teacher'))
+@app.get('/student')
+def student_entry():return render_template('student.html',roles=ROLES,quiz=[{'q':x['q'],'answers':x['answers']} for x in QUIZ])
 @app.get('/teacher')
 def teacher():return render_template('teacher.html',configured=bool(os.environ.get('TEACHER_PIN')))
 @app.post('/api/teacher/login')
@@ -95,7 +97,7 @@ def export():
  output.seek(0);return send_file(io.BytesIO(output.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='Mr_Kelada_Courtroom_Results.csv')
 @app.get('/api/qr')
 def qr():
- url=request.url_root.rstrip('/')+'/'
+ url=request.url_root.rstrip('/')+'/student
  img=qrcode.make(url);buf=io.BytesIO();img.save(buf,format='PNG');buf.seek(0)
  return send_file(buf,mimetype='image/png',max_age=60)
 @app.get('/api/teacher/quiz-meta')
