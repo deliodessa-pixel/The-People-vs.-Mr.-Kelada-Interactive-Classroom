@@ -36,6 +36,10 @@ def sql(q):return q.replace('?','%s') if IS_PG else q
 def init_db():
  with conn() as c:
   c.execute(sql('''CREATE TABLE IF NOT EXISTS students (id TEXT PRIMARY KEY, display_name TEXT NOT NULL, role TEXT NOT NULL, stance TEXT DEFAULT '', answers TEXT DEFAULT '{}', quiz TEXT DEFAULT '{}', created_at TEXT, updated_at TEXT)'''))
+  try:
+   c.execute("ALTER TABLE students ADD COLUMN vote TEXT DEFAULT ''")
+  except Exception:
+   pass
 init_db()
 
 def all_rows():
@@ -51,7 +55,7 @@ def get_row(sid):
   return dict(zip([z.name for z in cur.description],r)) if IS_PG else dict(r)
 
 def parse(r):
- d={**r,'answers':json.loads(r['answers'] or '{}'),'quiz':json.loads(r['quiz'] or '{}')}
+ d={**r,'answers':json.loads(r['answers'] or '{}'),'quiz':json.loads(r['quiz'] or '{}'),'vote':r.get('vote') or ''}
  d['score']=sum(1 for k,v in d['quiz'].items() if k.isdigit() and 0<=int(k)<len(QUIZ) and v==QUIZ[int(k)]['correct'])
  d['attempted']=sum(1 for k in d['quiz'] if k.isdigit() and 0<=int(k)<len(QUIZ))
  return d
@@ -85,9 +89,9 @@ def data():return jsonify(students=[parse(r) for r in all_rows()],quiz_total=len
 @app.get('/api/teacher/export.csv')
 @auth
 def export():
- output=io.StringIO(); w=csv.writer(output); w.writerow(['Name','Role','Initial position','Quiz score','Quiz attempted','Evidence 1','Evidence 2','Claim','Counterargument','Cross-examination question','Deliberation','Final verdict','Last updated'])
+ output=io.StringIO(); w=csv.writer(output); w.writerow(['Name','Role','Initial position','Final vote','Quiz score','Quiz attempted','Evidence 1','Evidence 2','Claim','Counterargument','Cross-examination question','Deliberation','Final verdict','Last updated'])
  for r in map(parse,all_rows()):
-  a=r['answers'];w.writerow([r['display_name'],r['role'],r['stance'],r['score'],r['attempted'],a.get('evidence1',''),a.get('evidence2',''),a.get('claim',''),a.get('counter',''),a.get('question',''),a.get('deliberation',''),a.get('verdict',''),r['updated_at']])
+  a=r['answers'];w.writerow([r['display_name'],r['role'],r['stance'],r['vote'],r['score'],r['attempted'],a.get('evidence1',''),a.get('evidence2',''),a.get('claim',''),a.get('counter',''),a.get('question',''),a.get('deliberation',''),a.get('verdict',''),r['updated_at']])
  output.seek(0);return send_file(io.BytesIO(output.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='Mr_Kelada_Courtroom_Results.csv')
 @app.get('/api/qr')
 def qr():
@@ -110,22 +114,24 @@ def join():
 def student(sid):
  r=get_row(sid)
  if not r:return jsonify(error='Student record not found'),404
- d=parse(r);return jsonify(name=d['display_name'],role=d['role'],stance=d['stance'],answers=d['answers'],quiz=d['quiz'],score=d['score'],attempted=d['attempted'])
+ d=parse(r);return jsonify(name=d['display_name'],role=d['role'],stance=d['stance'],answers=d['answers'],quiz=d['quiz'],vote=d['vote'],score=d['score'],attempted=d['attempted'])
 @app.post('/api/student/<sid>')
 def update(sid):
  r=get_row(sid)
  if not r:return jsonify(error='Student record not found'),404
- obj=request.get_json(silent=True) or {};answer=json.loads(r['answers'] or '{}');quiz=json.loads(r['quiz'] or '{}');stance=r['stance']
+ obj=request.get_json(silent=True) or {};answer=json.loads(r['answers'] or '{}');quiz=json.loads(r['quiz'] or '{}');stance=r['stance'];vote=r.get('vote') or ''
  allowed={'evidence1','evidence2','interpretation1','interpretation2','claim','counter','response','question','deliberation','verdict','speaker_notes'}
  if 'answers' in obj:
   for k,v in obj['answers'].items():
    if k in allowed and isinstance(v,str):answer[k]=v[:5000]
  if 'stance' in obj and obj['stance'] in ['Unfair','Fair','Complicated']:stance=obj['stance']
+ if obj.get('vote') in ['Guilty','Not guilty','Undecided']:
+  vote=obj['vote']
  if 'quiz' in obj:
   for k,v in obj['quiz'].items():
    if k.isdigit() and int(k)<len(QUIZ) and isinstance(v,int) and 0<=v<4:quiz[k]=v
  now=datetime.now(timezone.utc).isoformat()
- with conn() as c:c.execute(sql('UPDATE students SET stance=?,answers=?,quiz=?,updated_at=? WHERE id=?'),(stance,json.dumps(answer),json.dumps(quiz),now,sid))
+ with conn() as c:c.execute(sql('UPDATE students SET stance=?,answers=?,quiz=?,vote=?,updated_at=? WHERE id=?'),(stance,json.dumps(answer),json.dumps(quiz),vote,now,sid))
  d=parse(get_row(sid));return jsonify(ok=True,score=d['score'],attempted=d['attempted'],quiz_total=len(QUIZ))
 
 if __name__=='__main__':app.run(debug=True,port=5000)
