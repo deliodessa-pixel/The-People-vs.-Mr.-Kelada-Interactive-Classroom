@@ -74,7 +74,7 @@ def home():return redirect(url_for('teacher'))
 @app.get('/student')
 def student_entry():return render_template('student.html',roles=ROLES,quiz=[{'q':x['q'],'answers':x['answers']} for x in QUIZ])
 @app.get('/teacher')
-def teacher():return render_template('teacher.html',configured=bool(os.environ.get('GOOGLE_CLIENT_ID') and os.environ.get('TEACHER_EMAIL')),google_client_id=os.environ.get('GOOGLE_CLIENT_ID',''))
+def teacher():return render_template('teacher.html',configured=bool(os.environ.get('GOOGLE_CLIENT_ID') and os.environ.get('TEACHER_EMAIL')),google_client_id=os.environ.get('GOOGLE_CLIENT_ID',''),demo_quiz=QUIZ)
 @app.post('/api/teacher/google-login')
 def google_login():
  client_id=os.environ.get('GOOGLE_CLIENT_ID','').strip()
